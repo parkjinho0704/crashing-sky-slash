@@ -347,8 +347,8 @@
           this.debrisGroup = this.add.group();
           this.sparkGroup = this.add.group();
           this.player = new Player(this, PLAYER.x, PLAYER.groundY).setDepth(20);
-          this.scoreText = this.add.text(28, 24, "점수 0", { fontSize: "28px", fontStyle: "700", color: COLORS.text }).setDepth(50);
-          this.bestText = this.add.text(GAME_WIDTH - 28, 24, `최고 ${getBestScore()}`, { fontSize: "28px", fontStyle: "700", color: "#fde68a" }).setOrigin(1, 0).setDepth(50);
+          this.scoreText = this.add.text(28, 24, "SCORE 0", { fontSize: "28px", fontStyle: "700", color: COLORS.text }).setDepth(50);
+          this.bestText = this.add.text(GAME_WIDTH - 28, 24, `BEST ${getBestScore()}`, { fontSize: "28px", fontStyle: "700", color: "#fde68a" }).setOrigin(1, 0).setDepth(50);
           this.spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
           this.fKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.F);
         }
@@ -379,7 +379,7 @@
           this.player.preUpdate(time, delta);
           this.updateBuildings(time, delta);
           this.score += 0 * dt;
-          this.scoreText.setText(`점수 ${Math.floor(this.score)}`);
+          this.scoreText.setText(`SCORE ${Math.floor(this.score)}`);
         }
 
         updateBuildings(time, delta) {
@@ -390,8 +390,8 @@
             building.updateFall(delta, this.fallSpeed);
             const buildingBounds = building.getBoundsRect();
             if (this.player.attackActive && Phaser.Geom.Intersects.RectangleToRectangle(attackBounds, buildingBounds)) this.hitBuilding(building);
-            if (!building.isDestroyed && Phaser.Geom.Intersects.RectangleToRectangle(playerBounds, buildingBounds)) this.triggerGameOver("건물과 충돌했습니다.");
-            if (!building.isDestroyed && building.getBottom() >= BUILDING.groundY) this.triggerGameOver("건물을 바닥에 닿기 전에 부수지 못했습니다.");
+            if (!building.isDestroyed && Phaser.Geom.Intersects.RectangleToRectangle(playerBounds, buildingBounds)) this.triggerGameOver("You crashed into a building.");
+            if (!building.isDestroyed && building.getBottom() >= BUILDING.groundY) this.triggerGameOver("Break the building before it hits the ground.");
           });
           this.buildings = this.buildings.filter((building) => building.active && !building.isDestroyed);
         }
@@ -476,7 +476,7 @@
 
         init(data) {
           this.finalScore = data.score || 0;
-          this.reason = data.reason || "건물이 바닥에 닿았습니다.";
+          this.reason = data.reason || "The building hit the ground.";
         }
 
         create() {
@@ -484,9 +484,9 @@
           this.add.rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, 0x0f172a, 0.93);
           this.add.text(GAME_WIDTH / 2, 190, "GAME OVER", { fontSize: "70px", fontStyle: "800", color: "#fecaca" }).setOrigin(0.5);
           this.add.text(GAME_WIDTH / 2, 285, this.reason, { fontSize: "24px", color: COLORS.mutedText }).setOrigin(0.5);
-          this.add.text(GAME_WIDTH / 2, 355, `최종 점수: ${this.finalScore}`, { fontSize: "34px", color: COLORS.text }).setOrigin(0.5);
-          this.add.text(GAME_WIDTH / 2, 415, `최고 점수: ${bestScore}`, { fontSize: "30px", color: "#fde68a" }).setOrigin(0.5);
-          const restart = this.add.text(GAME_WIDTH / 2, 535, "R 키를 눌러 다시 시작", { fontSize: "30px", fontStyle: "700", color: COLORS.text }).setOrigin(0.5);
+          this.add.text(GAME_WIDTH / 2, 355, `FINAL SCORE: ${this.finalScore}`, { fontSize: "34px", color: COLORS.text }).setOrigin(0.5);
+          this.add.text(GAME_WIDTH / 2, 415, `BEST SCORE: ${bestScore}`, { fontSize: "30px", color: "#fde68a" }).setOrigin(0.5);
+          const restart = this.add.text(GAME_WIDTH / 2, 535, "PRESS R TO RESTART", { fontSize: "30px", fontStyle: "700", color: COLORS.text }).setOrigin(0.5);
           this.tweens.add({ targets: restart, alpha: 0.4, yoyo: true, repeat: -1, duration: 700 });
           this.rKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.R);
         }
