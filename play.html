@@ -88,6 +88,47 @@
         return best;
       }
 
+      const PLAYER_NAME_KEY = "crashing-player-name";
+
+      function getPlayerName() {
+        let name = localStorage.getItem(PLAYER_NAME_KEY) || "";
+
+        if (!name) {
+          name = window.prompt("Enter your name for the online ranking", "PLAYER") || "PLAYER";
+          name = name.replace(/[^\\w?-? -]/g, "").trim().slice(0, 16) || "PLAYER";
+          localStorage.setItem(PLAYER_NAME_KEY, name);
+        }
+
+        return name;
+      }
+
+      async function postOnlineScore(score) {
+        const response = await fetch("/api/scores", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: getPlayerName(), score })
+        });
+
+        if (!response.ok) throw new Error("Score submit failed");
+        return response.json();
+      }
+
+      async function fetchOnlineScores() {
+        const response = await fetch("/api/scores", { cache: "no-store" });
+
+        if (!response.ok) throw new Error("Score fetch failed");
+        return response.json();
+      }
+
+      function formatRanking(scores) {
+        if (!scores || !scores.length) return "No online scores yet.";
+        return scores
+          .slice(0, 5)
+          .map((row, index) => (index + 1) + ". " + row.name + " - " + row.score)
+          .join("\\n");
+      }
+
+
       class Player extends Phaser.GameObjects.Container {
         constructor(scene, x, groundY) {
           super(scene, x, groundY);
@@ -482,13 +523,42 @@
         create() {
           const bestScore = saveBestScore(this.finalScore);
           this.add.rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, 0x0f172a, 0.93);
-          this.add.text(GAME_WIDTH / 2, 190, "GAME OVER", { fontSize: "70px", fontStyle: "800", color: "#fecaca" }).setOrigin(0.5);
-          this.add.text(GAME_WIDTH / 2, 285, this.reason, { fontSize: "24px", color: COLORS.mutedText }).setOrigin(0.5);
-          this.add.text(GAME_WIDTH / 2, 355, `FINAL SCORE: ${this.finalScore}`, { fontSize: "34px", color: COLORS.text }).setOrigin(0.5);
-          this.add.text(GAME_WIDTH / 2, 415, `BEST SCORE: ${bestScore}`, { fontSize: "30px", color: "#fde68a" }).setOrigin(0.5);
-          const restart = this.add.text(GAME_WIDTH / 2, 535, "PRESS R TO RESTART", { fontSize: "30px", fontStyle: "700", color: COLORS.text }).setOrigin(0.5);
+          this.add.text(GAME_WIDTH / 2, 170, "GAME OVER", { fontSize: "66px", fontStyle: "800", color: "#fecaca" }).setOrigin(0.5);
+          this.add.text(GAME_WIDTH / 2, 255, this.reason, { fontSize: "23px", color: COLORS.mutedText }).setOrigin(0.5);
+          this.add.text(GAME_WIDTH / 2, 315, "FINAL SCORE: " + this.finalScore, { fontSize: "32px", color: COLORS.text }).setOrigin(0.5);
+          this.add.text(GAME_WIDTH / 2, 365, "BEST SCORE: " + bestScore, { fontSize: "28px", color: "#fde68a" }).setOrigin(0.5);
+
+          this.rankingTitle = this.add.text(GAME_WIDTH / 2, 430, "ONLINE RANKING", {
+            fontSize: "24px",
+            fontStyle: "700",
+            color: "#93c5fd"
+          }).setOrigin(0.5);
+
+          this.rankingText = this.add.text(GAME_WIDTH / 2, 485, "Uploading score...", {
+            fontSize: "21px",
+            lineSpacing: 8,
+            align: "center",
+            color: COLORS.text
+          }).setOrigin(0.5);
+
+          const restart = this.add.text(GAME_WIDTH / 2, 640, "PRESS R TO RESTART", { fontSize: "28px", fontStyle: "700", color: COLORS.text }).setOrigin(0.5);
           this.tweens.add({ targets: restart, alpha: 0.4, yoyo: true, repeat: -1, duration: 700 });
           this.rKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.R);
+          this.syncOnlineRanking();
+        }
+
+        async syncOnlineRanking() {
+          try {
+            const result = await postOnlineScore(this.finalScore);
+            this.rankingText.setText(formatRanking(result.scores));
+          } catch (error) {
+            try {
+              const result = await fetchOnlineScores();
+              this.rankingText.setText(formatRanking(result.scores));
+            } catch (secondError) {
+              this.rankingText.setText("Online ranking is not configured yet.\\nSet Upstash env vars in Vercel.");
+            }
+          }
         }
 
         update() {
