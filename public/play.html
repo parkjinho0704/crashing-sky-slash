@@ -1,0 +1,511 @@
+﻿<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Crashing Sky Slash</title>
+    <style>
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #0f172a;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+
+      #game {
+        width: 100%;
+        height: 100%;
+      }
+
+      canvas {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="game"></div>
+    <script src="./vendor/phaser.min.js"></script>
+    <script>
+      // ???뚯씪? ?쒕쾭 ?놁씠 ?붾툝?대┃?쇰줈 ?ㅽ뻾?????덈뒗 ?⑥씪 HTML 踰꾩쟾?낅땲??
+      // Vite??src ?대뜑? 媛숈? 寃뚯엫 洹쒖튃??媛꾨떒??臾띠뼱???ｌ뿀?듬땲??
+      const GAME_WIDTH = 1280;
+      const GAME_HEIGHT = 720;
+      const BEST_SCORE_KEY = "crashing-vertical-best-score";
+
+      const COLORS = {
+        skyTop: 0x8bd8ff,
+        skyBottom: 0xf7fbff,
+        farBuilding: 0x98a8b8,
+        nearBuilding: 0x66778a,
+        ground: 0x243447,
+        groundLine: 0xffd166,
+        slash: 0xfff7cc,
+        crack: 0x111827,
+        text: "#f8fafc",
+        mutedText: "#dbeafe"
+      };
+
+      const PLAYER = {
+        x: GAME_WIDTH / 2,
+        groundY: 620,
+        width: 84,
+        height: 132,
+        jumpVelocity: -900,
+        gravity: 1850,
+        attackDuration: 115,
+        attackCooldown: 185,
+        airAttackLift: -255,
+        attackBox: { offsetX: -180, offsetY: -335, width: 360, height: 285 }
+      };
+
+      const BUILDING = {
+        groundY: 610,
+        startDelay: 1000,
+        minSpawnDelay: 1350,
+        maxSpawnDelay: 2100,
+        minSpawnDelayLate: 760,
+        startFallSpeed: 92,
+        maxFallSpeed: 235,
+        speedGrowthPerSecond: 1.45,
+        hitKnockUp: 34,
+        hitSlowdownMs: 120,
+        hpGrowthEverySeconds: 24,
+        spawnXMin: GAME_WIDTH / 2 - 55,
+        spawnXMax: GAME_WIDTH / 2 + 55
+      };
+
+      function getBestScore() {
+        return Number(localStorage.getItem(BEST_SCORE_KEY) || 0);
+      }
+
+      function saveBestScore(score) {
+        const best = Math.max(score, getBestScore());
+        localStorage.setItem(BEST_SCORE_KEY, String(best));
+        return best;
+      }
+
+      class Player extends Phaser.GameObjects.Container {
+        constructor(scene, x, groundY) {
+          super(scene, x, groundY);
+          this.groundY = groundY;
+          this.velocityY = 0;
+          this.isGrounded = true;
+          this.state = "idle";
+          this.lastAttackAt = -9999;
+          this.attackActive = false;
+          this.hitBuildingsThisSwing = new Set();
+
+          this.shadow = scene.add.ellipse(0, 8, 92, 18, 0x0f172a, 0.26);
+          this.sprite = scene.add.image(0, -PLAYER.height / 2, "playerSprite");
+          this.sprite.setDisplaySize(PLAYER.width, PLAYER.height);
+          this.attackGuide = scene.add.rectangle(
+            PLAYER.attackBox.offsetX + PLAYER.attackBox.width / 2,
+            PLAYER.attackBox.offsetY + PLAYER.attackBox.height / 2,
+            PLAYER.attackBox.width,
+            PLAYER.attackBox.height,
+            0xfef3c7,
+            0.08
+          );
+          this.attackGuide.setStrokeStyle(2, COLORS.slash, 0.28);
+          this.attackGuide.setVisible(false);
+          this.add([this.shadow, this.sprite, this.attackGuide]);
+          scene.add.existing(this);
+        }
+
+        jump() {
+          if (!this.isGrounded || this.state === "hit") return false;
+          this.isGrounded = false;
+          this.velocityY = PLAYER.jumpVelocity;
+          this.setState("jump");
+          return true;
+        }
+
+        attack(now) {
+          if (this.isGrounded || this.state === "hit" || now - this.lastAttackAt < PLAYER.attackCooldown) return false;
+          this.lastAttackAt = now;
+          this.attackActive = true;
+          this.hitBuildingsThisSwing.clear();
+          this.setState("airAttack");
+          this.attackGuide.setVisible(true);
+          this.velocityY = Math.min(this.velocityY, PLAYER.airAttackLift);
+
+          this.scene.time.delayedCall(PLAYER.attackDuration, () => {
+            this.attackActive = false;
+            this.attackGuide.setVisible(false);
+            if (this.state !== "hit") this.setState(this.isGrounded ? "idle" : "fall");
+          });
+          return true;
+        }
+
+        canHitBuilding(building) {
+          if (!this.attackActive || this.hitBuildingsThisSwing.has(building)) return false;
+          this.hitBuildingsThisSwing.add(building);
+          return true;
+        }
+
+        getAttackBounds() {
+          return new Phaser.Geom.Rectangle(
+            this.x + PLAYER.attackBox.offsetX,
+            this.y + PLAYER.attackBox.offsetY,
+            PLAYER.attackBox.width,
+            PLAYER.attackBox.height
+          );
+        }
+
+        getBodyBounds() {
+          return new Phaser.Geom.Rectangle(this.x - PLAYER.width / 2, this.y - PLAYER.height - 26, PLAYER.width, PLAYER.height + 26);
+        }
+
+        setHit() {
+          this.attackActive = false;
+          this.attackGuide.setVisible(false);
+          this.setState("hit");
+        }
+
+        setState(nextState) {
+          if (this.state === nextState) return;
+          this.state = nextState;
+          if (nextState !== "land") this.scaleY = 1;
+          const colors = { idle: 0x38bdf8, jump: 0xf97316, airAttack: 0xfacc15, fall: 0xa78bfa, land: 0x22c55e, hit: 0xef4444 };
+          this.sprite.clearTint();
+          if (nextState !== "idle") this.sprite.setTint(colors[nextState]);
+        }
+
+        preUpdate(time, delta) {
+          const dt = delta / 1000;
+          if (!this.isGrounded) {
+            this.velocityY += PLAYER.gravity * dt;
+            this.y += this.velocityY * dt;
+            if (this.velocityY > 80 && this.state !== "airAttack") this.setState("fall");
+            if (this.y >= this.groundY) {
+              this.y = this.groundY;
+              this.velocityY = 0;
+              this.isGrounded = true;
+              this.setState("land");
+              this.scene.time.delayedCall(130, () => {
+                if (this.state === "land") this.setState("idle");
+              });
+            }
+          }
+          this.animate(time);
+        }
+
+        animate(time) {
+          if (this.state === "idle") {
+            this.sprite.y = -PLAYER.height / 2 + Math.sin(time / 260) * 2;
+            this.rotation = 0;
+            this.shadow.scaleX = 1;
+          } else if (this.state === "jump") {
+            this.rotation = -0.08;
+            this.shadow.scaleX = 0.72;
+          } else if (this.state === "airAttack") {
+            this.rotation = 0.08;
+            this.shadow.scaleX = 0.58;
+          } else if (this.state === "fall") {
+            this.rotation = 0.05;
+            this.shadow.scaleX = 0.82;
+          } else if (this.state === "land") {
+            this.scaleY = 0.94;
+          } else if (this.state === "hit") {
+            this.rotation = -0.35;
+          }
+        }
+      }
+
+      class Building extends Phaser.GameObjects.Container {
+        constructor(scene, x, y, config) {
+          super(scene, x, y);
+          this.widthValue = config.width;
+          this.heightValue = config.height;
+          this.maxHp = config.hp;
+          this.hp = config.hp;
+          this.scoreValue = config.score;
+          this.baseColor = config.color;
+          this.isDestroyed = false;
+          this.hitStallUntil = 0;
+          this.body = scene.add.image(0, this.heightValue / 2, config.imageKey);
+          this.body.setDisplaySize(this.widthValue, this.heightValue);
+          this.damageShade = scene.add.rectangle(0, this.heightValue / 2, this.widthValue, this.heightValue, 0xff0000, 0);
+          this.cracks = [];
+          this.add([this.body, this.damageShade]);
+          scene.add.existing(this);
+        }
+
+        createWindows(scene) {
+          const columns = Math.max(2, Math.floor(this.widthValue / 36));
+          const rows = Math.max(3, Math.floor((this.heightValue - 54) / 44));
+          for (let row = 0; row < rows; row++) {
+            for (let col = 0; col < columns; col++) {
+              if ((row + col) % 4 === 0) continue;
+              const gapX = this.widthValue / (columns + 1);
+              const win = scene.add.rectangle(-this.widthValue / 2 + gapX * (col + 1), 62 + row * 42, 15, 21, 0xfef08a, 0.9);
+              win.setStrokeStyle(1, 0x1e293b, 0.35);
+              this.windows.push(win);
+              this.add(win);
+            }
+          }
+        }
+
+        updateFall(delta, speed) {
+          const speedScale = this.scene.time.now < this.hitStallUntil ? 0.28 : 1;
+          this.y += (delta / 1000) * speed * speedScale;
+        }
+
+        getBoundsRect() {
+          return new Phaser.Geom.Rectangle(this.x - this.widthValue / 2, this.y, this.widthValue, this.heightValue);
+        }
+
+        getBottom() {
+          return this.y + this.heightValue;
+        }
+
+        takeDamage() {
+          if (this.isDestroyed) return false;
+          this.hp -= 1;
+          if (this.hp <= 0) {
+            this.isDestroyed = true;
+            return true;
+          }
+          this.showDamageStage();
+          return false;
+        }
+
+        showDamageStage() {
+          const damageRatio = 1 - this.hp / this.maxHp;
+          this.hitStallUntil = this.scene.time.now + BUILDING.hitSlowdownMs;
+          this.y -= BUILDING.hitKnockUp;
+          this.damageShade.alpha = Phaser.Math.Clamp(damageRatio * 0.22, 0, 0.22);
+          this.body.setTintFill(0xffffff);
+          this.scene.time.delayedCall(80, () => {
+            if (this.active) this.body.clearTint();
+          });
+          this.scene.tweens.add({ targets: this, x: this.x + Phaser.Math.Between(-7, 7), angle: Phaser.Math.Between(-3, 3), yoyo: true, repeat: 2, duration: 34, onComplete: () => (this.angle = 0) });
+          while (this.cracks.length < Math.min(6, Math.ceil(damageRatio * 6))) {
+            const crack = this.scene.add.line(Phaser.Math.Between(-this.widthValue / 3, this.widthValue / 3), Phaser.Math.Between(54, this.heightValue - 24), 0, 0, Phaser.Math.Between(-18, 18), Phaser.Math.Between(18, 46), COLORS.crack, 0.85);
+            crack.setStrokeStyle(3, COLORS.crack, 0.85);
+            this.cracks.push(crack);
+            this.add(crack);
+          }
+        }
+      }
+
+      function createRandomBuilding(scene, x, y, extraHp) {
+        const roll = Phaser.Math.Between(0, 100);
+        if (roll < 40) return new Building(scene, x, y, { width: Phaser.Math.Between(122, 162), height: Phaser.Math.Between(170, 230), hp: Phaser.Math.Between(3, 4) + extraHp, score: 180, color: 0x64748b, imageKey: "buildingSmall", label: "SHOP" });
+        if (roll < 78) return new Building(scene, x, y, { width: Phaser.Math.Between(170, 230), height: Phaser.Math.Between(210, 292), hp: Phaser.Math.Between(4, 6) + extraHp, score: 340, color: 0x475569, imageKey: "buildingMedium", label: "NEON" });
+        return new Building(scene, x, y, { width: Phaser.Math.Between(205, 270), height: Phaser.Math.Between(250, 335), hp: Phaser.Math.Between(7, 9) + extraHp, score: 560, color: 0x334155, imageKey: "buildingLarge", label: "TOWER" });
+      }
+
+      class MenuScene extends Phaser.Scene {
+        constructor() {
+          super("MenuScene");
+        }
+
+        preload() {
+          this.load.image("playerSprite", "./assets/player.png");
+          this.load.image("buildingSmall", "./assets/building-small.png");
+          this.load.image("buildingMedium", "./assets/building-medium.png");
+          this.load.image("buildingLarge", "./assets/building-large.png");
+          this.load.image("attackEffect", "./assets/attack-effect.png");
+        }
+
+        create() {
+          this.add.rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, COLORS.skyTop);
+          this.add.rectangle(GAME_WIDTH / 2, 650, GAME_WIDTH, 140, COLORS.ground);
+          this.add.text(GAME_WIDTH / 2, 155, "CRASHING SKY SLASH", { fontSize: "62px", fontStyle: "800", color: COLORS.text }).setOrigin(0.5);
+          this.add.text(GAME_WIDTH / 2, 245, "?⑥뼱吏??嫄대Ъ???ν빐 ?곗뼱?щ씪 怨듭쨷?먯꽌 ?곗냽?쇰줈 踰좎뼱 遺?섏꽭??", { fontSize: "24px", color: COLORS.mutedText }).setOrigin(0.5);
+          this.add.text(GAME_WIDTH / 2, 370, "SPACE: ?먰봽\nF: ?곗냽 踰좉린\nR: ?ъ떆??, { fontSize: "30px", lineSpacing: 18, align: "center", color: COLORS.text }).setOrigin(0.5);
+          this.add.text(GAME_WIDTH / 2, 500, `理쒓퀬 ?먯닔: ${getBestScore()}`, { fontSize: "28px", color: "#fde68a" }).setOrigin(0.5);
+          const prompt = this.add.text(GAME_WIDTH / 2, 585, "SPACE瑜??뚮윭 ?쒖옉", { fontSize: "30px", fontStyle: "700", color: COLORS.text }).setOrigin(0.5);
+          this.tweens.add({ targets: prompt, alpha: 0.35, yoyo: true, repeat: -1, duration: 650 });
+          this.spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
+        }
+
+        update() {
+          if (Phaser.Input.Keyboard.JustDown(this.spaceKey)) this.scene.start("GameScene");
+        }
+      }
+
+      class GameScene extends Phaser.Scene {
+        constructor() {
+          super("GameScene");
+        }
+
+        create() {
+          this.score = 0;
+          this.elapsedSeconds = 0;
+          this.fallSpeed = BUILDING.startFallSpeed;
+          this.nextSpawnAt = this.time.now + BUILDING.startDelay;
+          this.isGameOver = false;
+          this.buildings = [];
+          this.physics.world.gravity.y = 0;
+          this.createBackground();
+          this.debrisGroup = this.add.group();
+          this.sparkGroup = this.add.group();
+          this.player = new Player(this, PLAYER.x, PLAYER.groundY).setDepth(20);
+          this.scoreText = this.add.text(28, 24, "?먯닔 0", { fontSize: "28px", fontStyle: "700", color: COLORS.text }).setDepth(50);
+          this.bestText = this.add.text(GAME_WIDTH - 28, 24, `理쒓퀬 ${getBestScore()}`, { fontSize: "28px", fontStyle: "700", color: "#fde68a" }).setOrigin(1, 0).setDepth(50);
+          this.spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
+          this.fKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.F);
+        }
+
+        createBackground() {
+          const sky = this.add.graphics();
+          sky.fillGradientStyle(COLORS.skyTop, COLORS.skyTop, COLORS.skyBottom, COLORS.skyBottom, 1);
+          sky.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+          this.add.rectangle(GAME_WIDTH / 2, 665, GAME_WIDTH, 110, COLORS.ground).setDepth(5);
+          this.add.rectangle(GAME_WIDTH / 2, BUILDING.groundY, GAME_WIDTH, 7, COLORS.groundLine).setDepth(6);
+          for (let i = 0; i < 18; i++) {
+            const w = Phaser.Math.Between(60, 135);
+            const h = Phaser.Math.Between(70, 185);
+            this.add.rectangle(i * 78, 560 - h / 2, w, h, i % 2 ? COLORS.nearBuilding : COLORS.farBuilding, 0.48).setDepth(1);
+          }
+        }
+
+        update(time, delta) {
+          if (this.isGameOver) return;
+          const dt = delta / 1000;
+          this.elapsedSeconds += dt;
+          this.fallSpeed = Math.min(BUILDING.maxFallSpeed, BUILDING.startFallSpeed + this.elapsedSeconds * BUILDING.speedGrowthPerSecond);
+          if (Phaser.Input.Keyboard.JustDown(this.spaceKey)) this.player.jump();
+          if (Phaser.Input.Keyboard.JustDown(this.fKey) && this.player.attack(time)) {
+            const b = this.player.getAttackBounds();
+            this.showSlash(b.x + b.width * 0.38, b.y + b.height * 0.48);
+          }
+          this.player.preUpdate(time, delta);
+          this.updateBuildings(time, delta);
+          this.score += 0 * dt;
+          this.scoreText.setText(`?먯닔 ${Math.floor(this.score)}`);
+        }
+
+        updateBuildings(time, delta) {
+          if (time >= this.nextSpawnAt) this.spawnBuilding(time);
+          const attackBounds = this.player.getAttackBounds();
+          const playerBounds = this.player.getBodyBounds();
+          this.buildings.forEach((building) => {
+            building.updateFall(delta, this.fallSpeed);
+            const buildingBounds = building.getBoundsRect();
+            if (this.player.attackActive && Phaser.Geom.Intersects.RectangleToRectangle(attackBounds, buildingBounds)) this.hitBuilding(building);
+            if (!building.isDestroyed && Phaser.Geom.Intersects.RectangleToRectangle(playerBounds, buildingBounds)) this.triggerGameOver("嫄대Ъ怨?異⑸룎?덉뒿?덈떎.");
+            if (!building.isDestroyed && building.getBottom() >= BUILDING.groundY) this.triggerGameOver("嫄대Ъ??諛붾떏???욧린 ?꾩뿉 遺?섏? 紐삵뻽?듬땲??");
+          });
+          this.buildings = this.buildings.filter((building) => building.active && !building.isDestroyed);
+        }
+
+        spawnBuilding(time) {
+          const extraHp = Math.floor(this.elapsedSeconds / BUILDING.hpGrowthEverySeconds);
+          const building = createRandomBuilding(this, Phaser.Math.Between(BUILDING.spawnXMin, BUILDING.spawnXMax), -460, extraHp);
+          building.setDepth(12);
+          this.buildings.push(building);
+          const difficulty = Math.min(1, this.elapsedSeconds / 100);
+          const minDelay = Phaser.Math.Linear(BUILDING.minSpawnDelay, BUILDING.minSpawnDelayLate, difficulty);
+          const maxDelay = Phaser.Math.Linear(BUILDING.maxSpawnDelay, BUILDING.minSpawnDelay + 230, difficulty);
+          this.nextSpawnAt = time + Phaser.Math.Between(minDelay, maxDelay);
+        }
+
+        hitBuilding(building) {
+          if (!this.player.canHitBuilding(building)) return;
+          const hitX = building.x;
+          const hitY = Phaser.Math.Clamp(this.player.y - 145, building.y + 30, building.y + building.heightValue - 30);
+          this.showSparks(hitX, hitY);
+          if (building.takeDamage()) this.breakBuilding(building);
+        }
+
+        breakBuilding(building) {
+          this.showSlash(building.x, building.y + building.heightValue / 2, building.maxHp >= 8);
+          this.spawnDebris(building);
+          this.addScore(building.scoreValue, building.x, building.y + building.heightValue / 2);
+          this.cameras.main.shake(building.maxHp >= 8 ? 145 : 95, building.maxHp >= 8 ? 0.006 : 0.003);
+          building.isDestroyed = true;
+          building.destroy();
+        }
+
+        spawnDebris(building) {
+          const count = Phaser.Math.Between(10, building.maxHp >= 8 ? 18 : 13);
+          for (let i = 0; i < count; i++) {
+            const piece = this.add.rectangle(building.x + Phaser.Math.Between(-building.widthValue / 2, building.widthValue / 2), building.y + Phaser.Math.Between(20, building.heightValue - 10), Phaser.Math.Between(12, 32), Phaser.Math.Between(12, 36), building.baseColor).setDepth(18);
+            this.physics.add.existing(piece);
+            piece.body.setVelocity(Phaser.Math.Between(-220, 240), Phaser.Math.Between(-360, -60));
+            piece.body.setGravityY(960);
+            piece.body.setAngularVelocity(Phaser.Math.Between(-520, 520));
+            this.time.delayedCall(1500, () => piece.destroy());
+          }
+        }
+
+        showSlash(x, y, strong) {
+          const slash = this.add.image(x, y, "attackEffect").setDepth(30);
+          slash.setDisplaySize(strong ? 430 : 340, strong ? 240 : 190);
+          slash.setBlendMode(Phaser.BlendModes.ADD);
+          slash.setAlpha(strong ? 0.95 : 0.82);
+          this.tweens.add({ targets: slash, alpha: 0, scaleX: strong ? 1.14 : 1.08, scaleY: strong ? 1.14 : 1.08, duration: 170, onComplete: () => slash.destroy() });
+        }
+
+        showSparks(x, y) {
+          for (let i = 0; i < 7; i++) {
+            const spark = this.add.circle(x, y, Phaser.Math.Between(3, 7), 0xfff7cc, 0.92).setDepth(31);
+            this.physics.add.existing(spark);
+            spark.body.setVelocity(Phaser.Math.Between(-130, 140), Phaser.Math.Between(-210, 80));
+            spark.body.setGravityY(620);
+            this.time.delayedCall(360, () => spark.destroy());
+          }
+        }
+
+        addScore(amount, x, y) {
+          this.score += amount;
+          const text = this.add.text(x, y, `+${amount}`, { fontSize: "30px", fontStyle: "800", color: "#fde68a" }).setOrigin(0.5).setDepth(60);
+          this.tweens.add({ targets: text, y: y - 72, alpha: 0, duration: 760, onComplete: () => text.destroy() });
+        }
+
+        triggerGameOver(reason) {
+          if (this.isGameOver) return;
+          this.isGameOver = true;
+          this.player.setHit();
+          this.cameras.main.shake(240, 0.012);
+          this.time.delayedCall(330, () => this.scene.start("GameOverScene", { score: Math.floor(this.score), reason }));
+        }
+      }
+
+      class GameOverScene extends Phaser.Scene {
+        constructor() {
+          super("GameOverScene");
+        }
+
+        init(data) {
+          this.finalScore = data.score || 0;
+          this.reason = data.reason || "嫄대Ъ??諛붾떏???우븯?듬땲??";
+        }
+
+        create() {
+          const bestScore = saveBestScore(this.finalScore);
+          this.add.rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, 0x0f172a, 0.93);
+          this.add.text(GAME_WIDTH / 2, 190, "GAME OVER", { fontSize: "70px", fontStyle: "800", color: "#fecaca" }).setOrigin(0.5);
+          this.add.text(GAME_WIDTH / 2, 285, this.reason, { fontSize: "24px", color: COLORS.mutedText }).setOrigin(0.5);
+          this.add.text(GAME_WIDTH / 2, 355, `理쒖쥌 ?먯닔: ${this.finalScore}`, { fontSize: "34px", color: COLORS.text }).setOrigin(0.5);
+          this.add.text(GAME_WIDTH / 2, 415, `理쒓퀬 ?먯닔: ${bestScore}`, { fontSize: "30px", color: "#fde68a" }).setOrigin(0.5);
+          const restart = this.add.text(GAME_WIDTH / 2, 535, "R ?ㅻ? ?뚮윭 ?ㅼ떆 ?쒖옉", { fontSize: "30px", fontStyle: "700", color: COLORS.text }).setOrigin(0.5);
+          this.tweens.add({ targets: restart, alpha: 0.4, yoyo: true, repeat: -1, duration: 700 });
+          this.rKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.R);
+        }
+
+        update() {
+          if (Phaser.Input.Keyboard.JustDown(this.rKey)) this.scene.start("GameScene");
+        }
+      }
+
+      new Phaser.Game({
+        type: Phaser.AUTO,
+        parent: "game",
+        width: GAME_WIDTH,
+        height: GAME_HEIGHT,
+        backgroundColor: "#111827",
+        physics: { default: "arcade", arcade: { debug: false } },
+        scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
+        scene: [MenuScene, GameScene, GameOverScene]
+      });
+    </script>
+  </body>
+</html>
+
